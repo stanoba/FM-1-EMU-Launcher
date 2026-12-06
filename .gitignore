@@ -1,0 +1,30 @@
+# Nothing that belongs to someone else goes into this repository.
+
+# The emulator (fm1-emu, MIT, by Joakim Eriksson): each user downloads it from
+# https://github.com/joakimeriksson/fm1-emu/releases and unpacks it here.
+emulator/*
+!emulator/README.md
+
+# Firmware packages belong to their authors, each under its own licence.
+FW/*
+!FW/README.md
+
+# DX7 banks have their own authors too.
+syx/*
+!syx/README.md
+
+# Each firmware's saved flash (presets, samples): personal data.
+saves/*
+!saves/README.md
+
+# Downloaded lists (The Firmware Hub's catalog, the fm1-emu list), hashes, logs.
+cache/
+
+# Local settings.
+config.json
+config.json.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*.part
