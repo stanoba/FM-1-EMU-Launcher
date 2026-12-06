@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import os
 import queue
 import sys
 import threading
@@ -168,6 +170,9 @@ class App:
         self._save_job = None
         self._was_running = False
         self._wrapped: list[tuple[ttk.Label, int]] = []
+        self._pic_img = None            # the shown picture (kept, or Tk forgets it)
+        self._pic_path = None
+        self._pic_tried: set[str] = set()
 
         root.title(APP_NAME)
         self._style()
@@ -189,6 +194,7 @@ class App:
         self._apply_fonts()
         self._initial_geometry()
 
+        self._fw_sig = self.fw_signature()      # what FW/ held when the list was built
         self.fill_list(select=cfg.get("launcher", "last"))
         self.update_status()
         if cfg.error:
@@ -257,6 +263,8 @@ class App:
         r = self.root
         mod = "Command" if IS_MAC else "Control"
         r.bind_all(f"<{mod}-Key-f>", lambda e: self.e_search.focus_set())
+        r.bind_all("<Key-F5>", lambda e: self.refresh_local())
+        r.bind("<FocusIn>", lambda e: self.refresh_local(only_if_changed=True), add="+")
         for key in ("plus", "equal", "KP_Add"):
             r.bind_all(f"<{mod}-Key-{key}>", lambda e: self.set_font_size(self.font_size + 1))
         for key in ("minus", "KP_Subtract"):
@@ -370,6 +378,8 @@ class App:
         self.b_update_all.pack(side="right")
         self.b_download_shown = ttk.Button(bar2, text="Download shown", command=self.on_download_shown)
         self.b_download_shown.pack(side="right", padx=(0, 8))
+        self.b_refresh = ttk.Button(bar2, text="↻ Refresh", command=self.refresh_local)
+        self.b_refresh.pack(side="right", padx=(0, 8))
         for v in (self.v_search, self.v_kind, self.v_dl_only, self.v_beta, self.v_fav_only):
             v.trace_add("write", lambda *_: self.on_filter())
         self.v_sort.trace_add("write", lambda *_: self.on_sort_choice())
@@ -398,6 +408,7 @@ class App:
         self.tree.bind("<<TreeviewSelect>>", self.on_select)
         self.tree.bind("<Double-1>", lambda e: self.tree.identify_row(e.y) and self.on_play())
         self.tree.bind("<Return>", lambda e: self.on_play())
+        self.tree.bind("<Delete>", lambda e: self.on_delete())
         pane.add(lf, weight=1)          # the list takes the spare height; the details keep theirs
         self._update_headings()
 
@@ -416,19 +427,29 @@ class App:
         links.grid(row=2, column=0, sticky="w", pady=(2, 4))
         self.l_repo = self.link(links, "Repository")
         self.l_page = self.link(links, "Release page")
+        self.l_hub = self.link(links, "Firmware Hub page")
+        self.l_cheat = self.link(links, "Cheat sheet")
         self.l_folder = self.link(links, "Show in folder")
         self.l_folder.bind("<Button-1>", lambda e: self.selected and self.selected.file
                            and open_path(self.selected.file.parent))
+        self.l_pic = self.link(links, "Picture")
+        self.l_pic.bind("<Button-1>", lambda e: self._pic_path and open_path(self._pic_path))
+        # the maker's picture, saved next to the package; a click opens it in the system's viewer
+        self.pic = ttk.Label(d, cursor="hand2")
+        self.pic.grid(row=0, column=1, rowspan=5, sticky="ne", padx=(16, 0))
+        self.pic.bind("<Button-1>", lambda e: self._pic_path and open_path(self._pic_path))
+        self.pic.grid_remove()
         self.t_about = tk.Text(d, height=3, wrap="word", relief="flat", borderwidth=0,
                                background=self.root.cget("background"), font="TkDefaultFont")
         self.t_about.grid(row=3, column=0, sticky="nsew")
         d.rowconfigure(3, weight=1)
         self.lbl_notes = ttk.Label(d, text="", style="Warn.TLabel", justify="left")
         self.lbl_notes.grid(row=4, column=0, sticky="w", pady=(4, 0))
-        d.bind("<Configure>", lambda e: self.lbl_notes.configure(wraplength=max(300, e.width - 20)))
+        d.bind("<Configure>", lambda e: self.lbl_notes.configure(wraplength=max(
+            300, e.width - 40 - (self.pic.winfo_width() if self._pic_img else 0))))
 
         per = ttk.LabelFrame(d, text="This firmware", padding=(8, 4))
-        per.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+        per.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(per, text="CPU clock").grid(row=0, column=0, sticky="w", pady=2)
         self.v_fw_mhz = tk.StringVar()
         ttk.Entry(per, textvariable=self.v_fw_mhz, width=6, validate="key",
@@ -462,19 +483,51 @@ class App:
         self.v_fw_extra.trace_add("write", lambda *_: self.on_fw_setting("extraArgs", self.v_fw_extra.get().strip() or None))
 
         cmd = ttk.Frame(d)
-        cmd.grid(row=6, column=0, sticky="ew", pady=(8, 0))
+        cmd.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(cmd, text="Command", style="Hint.TLabel").pack(side="left")
         self.v_cmd = tk.StringVar()
         ttk.Entry(cmd, textvariable=self.v_cmd, state="readonly").pack(side="left", fill="x", expand=True, padx=(6, 0))
 
         acts = ttk.Frame(d)
-        acts.grid(row=7, column=0, sticky="e", pady=(10, 0))
+        acts.grid(row=7, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        self.b_delete = ttk.Button(acts, text="Delete…", command=self.on_delete)
+        self.b_delete.pack(side="left", padx=(0, 24))
         self.b_download = ttk.Button(acts, text="Download", command=self.on_download)
         self.b_download.pack(side="left", padx=(0, 8))
         self.b_play = ttk.Button(acts, text="▶  Play", style="Play.TButton", command=self.on_play)
         self.b_play.pack(side="left")
 
     # ------------------------------------------------------------------ list
+    def fw_signature(self) -> tuple:
+        """What FW/ holds now (names, sizes, times): cheap to read, to notice files added by hand."""
+        try:
+            with os.scandir(self.cfg.path_of("firmware")) as it:
+                return tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in it
+                                    if e.is_file() and e.name.lower().endswith(".fwsc")))
+        except OSError:
+            return ()
+
+    def reload(self) -> None:
+        """Rebuild the entries from the cached lists and FW/ (no network)."""
+        self.core.reload()
+        self._fw_sig = self.fw_signature()
+
+    def refresh_local(self, only_if_changed: bool = False) -> None:
+        """Look at FW/ again (a firmware saved there by hand, one deleted); no network."""
+        if self.busy:
+            return
+        if only_if_changed and self.fw_signature() == getattr(self, "_fw_sig", None):
+            return
+        before = sum(1 for fw in self.core.entries if fw.file)
+        keep = self.selected.id if self.selected else None
+        self.reload()
+        self.fill_list(select=keep)
+        self.update_status()
+        after = sum(1 for fw in self.core.entries if fw.file)
+        change = after - before
+        news = f"{change} new" if change > 0 else f"{-change} fewer" if change < 0 else "no change"
+        self.set_status(self.status.cget("text") + f" · FW rescanned ({news})")
+
     def _sort_name(self) -> str:
         for name, (col, desc) in SORTS.items():
             if col == self.sort_col and desc == self.sort_desc:
@@ -588,7 +641,7 @@ class App:
         try:
             self.t_about.configure(state="normal")
             self.t_about.delete("1.0", "end")
-            for w in (self.l_repo, self.l_page, self.l_folder):
+            for w in (self.l_repo, self.l_page, self.l_hub, self.l_cheat, self.l_folder, self.l_pic):
                 w.pack_forget()
             if fw is None:
                 self.lbl_title.configure(text="")
@@ -622,6 +675,12 @@ class App:
                 self.l_repo.pack(side="left", padx=(0, 14))
             if self.l_page.url:
                 self.l_page.pack(side="left", padx=(0, 14))
+            self.l_hub.url = fw.hub_url
+            if fw.hub_url:
+                self.l_hub.pack(side="left", padx=(0, 14))
+            self.l_cheat.url = fw.cheat_url
+            if fw.cheat_url:
+                self.l_cheat.pack(side="left", padx=(0, 14))
             if fw.file:
                 self.l_folder.pack(side="left", padx=(0, 14))
             self.t_about.insert("1.0", fw.about or "")
@@ -647,8 +706,61 @@ class App:
         finally:
             self.t_about.configure(state="disabled")
             self._filling = False
+            self.show_picture(fw)
             self.update_command()
             self.update_buttons()
+
+    # ------------------------------------------------------------------ the maker's picture
+    def show_picture(self, fw: Firmware | None) -> None:
+        """The picture next to fw's package, or (once per run) fetch it from the maker's repository."""
+        path = self.core.picture_of(fw) if fw else None
+        self._pic_path = path
+        img = self.load_picture(path) if path else None
+        self._pic_img = img
+        if img is not None:
+            self.pic.configure(image=img)
+            self.pic.grid()
+        else:
+            self.pic.configure(image="")
+            self.pic.grid_remove()
+        if path:
+            self.l_pic.pack(side="left", padx=(0, 14))      # also opens a picture this window cannot show
+        if (fw is not None and fw.file and path is None and fw.image_url and not self.core.offline
+                and fw.id not in self._pic_tried):
+            self._pic_tried.add(fw.id)
+
+            def fetch(fw=fw):
+                try:
+                    got = self.core.fetch_picture(fw)
+                except Exception:   # a picture is a nice-to-have: nothing to report
+                    got = None
+                self.q.put(("picture", fw.id, got))
+
+            threading.Thread(target=fetch, daemon=True).start()
+
+    def load_picture(self, path):
+        """A PhotoImage that fits the details' corner. PNG and GIF need nothing else; JPEG and WebP
+        need Pillow, if it is installed (it is optional)."""
+        box_w, box_h = 30 * self.char_w, 8 * self.line_h
+        try:
+            from PIL import Image, ImageTk
+        except ImportError:
+            Image = None
+        if Image is not None:
+            try:
+                with Image.open(path) as im:
+                    im.thumbnail((box_w, box_h))
+                    return ImageTk.PhotoImage(im.copy(), master=self.root)
+            except Exception:   # not a picture Pillow can read
+                return None
+        if path.suffix.lower() not in (".png", ".gif"):
+            return None
+        try:
+            img = tk.PhotoImage(master=self.root, file=str(path))
+        except tk.TclError:
+            return None
+        step = max(1, math.ceil(max(img.width() / box_w, img.height() / box_h)))
+        return img.subsample(step) if step > 1 else img
 
     def update_command(self) -> None:
         fw = self.selected
@@ -663,9 +775,11 @@ class App:
         running = self.core.runner.running()
         self.update_bulk_buttons()
         if fw is None:
-            for b in (self.b_play, self.b_download, self.b_fav):
+            for b in (self.b_play, self.b_download, self.b_fav, self.b_delete):
                 b.state(["disabled"])
             return
+        can_delete = fw.file is not None and not running and not self.busy
+        self.b_delete.state(["!disabled"] if can_delete else ["disabled"])
         self.b_fav.state(["!disabled"])
         self.b_fav.configure(text=("★ Favorite" if fw.id in self.cfg.favorites() else "☆ Favorite"))
         new, olds = self.core.update_target(fw)
@@ -728,6 +842,39 @@ class App:
                                           filetypes=[("DX7 bank", "*.syx"), ("All files", "*.*")])
         if path:
             self.v_fw_syx.set(relative_to_root(path))
+
+    def on_delete(self) -> None:
+        """Delete the selected firmware's package and its saved flash; its picture stays."""
+        fw = self.current()
+        if fw is None or fw.file is None or self.busy:
+            return
+        if self.core.runner.running():
+            messagebox.showinfo("The emulator is running", "Close the emulator's window first, then delete.")
+            return
+        delete, keep, note = self.core.delete_plan(fw)
+        lines = []
+        for p in delete:
+            what = "  (its saved presets and samples)" if p.suffix == ".bin" else ""
+            lines.append(f"    {relative_to_root(p)}{what}")
+        text = f"Delete {fw.title}?\n\nThese files are deleted, for good:\n" + "\n".join(lines)
+        if keep:
+            text += "\n\nKept:\n" + "\n".join(f"    {relative_to_root(p)}" for p in keep)
+        if note:
+            text += f"\n\n{note}"
+        if not messagebox.askyesno("Delete firmware", text, icon="warning", default="no"):
+            return
+        try:
+            done = self.core.delete(fw)
+        except (OSError, PermissionError) as e:
+            messagebox.showerror("Cannot delete", str(e))
+            done = None
+        keep_id = fw.id if fw.source != "local" else None    # a listed firmware stays in the list
+        self.reload()
+        self.fill_list(select=keep_id)
+        self.update_status()
+        if done is not None:
+            kept = " Its picture is kept." if any(p.suffix != ".bin" for p in keep) else ""
+            self.set_status(f"Deleted {fw.title} ({len(done)} file{'s' if len(done) != 1 else ''}).{kept}")
 
     def on_favorite(self) -> None:
         if self.selected is None:
@@ -826,7 +973,7 @@ class App:
         self.start_job(text, work, lambda ok, res: self.after_download(nid, ok, res, then_play), determinate=True)
 
     def after_download(self, fid: str, ok: bool, res, then_play: bool) -> None:
-        self.core.reload()
+        self.reload()
         if not ok:
             self.fill_list()
             self.update_status()
@@ -912,7 +1059,7 @@ class App:
                        determinate=True, stoppable=True)
 
     def after_batch(self, title: str, ok: bool, res) -> None:
-        self.core.reload()
+        self.reload()
         self.fill_list()
         self.update_status()
         if not ok:
@@ -961,6 +1108,9 @@ class App:
                     _, n, total = msg
                     if total:
                         self.progress.configure(maximum=total, value=min(n, total))
+                elif msg[0] == "picture":
+                    if self.selected is not None and self.selected.id == msg[1]:
+                        self.show_picture(self.selected)
                 elif msg[0] == "status":
                     self.busy = msg[1]
                     self.set_status(msg[1])
@@ -1008,7 +1158,7 @@ class App:
 
     def after_refresh(self, ok: bool, res) -> None:
         keep = self.selected.id if self.selected else None
-        self.core.reload()
+        self.reload()
         self.fill_list(select=keep)
         self.update_status()
         self.update_network_labels()
@@ -1219,7 +1369,7 @@ class App:
         self.cfg.set("paths", key, value)
         self.cfg.save()
         self.core.forget_exe()
-        self.core.reload()
+        self.reload()
         self.fill_list()
         self.update_emu_label()
         self.update_status()

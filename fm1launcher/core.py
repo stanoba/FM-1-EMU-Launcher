@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import catalog, net
 from .catalog import Firmware, Lists
 from .config import Config
-from .emulator import Runner, build_command, find_live, live_flags, live_version
+from .emulator import Runner, build_command, find_live, flash_files, live_flags, live_version
 from .library import Library
+
+
+def picture_files(package: Path) -> list[Path]:
+    """The pictures next to a package with its name (felucca-1.8.4.fwsc: felucca-1.8.4.png)."""
+    return [p for p in (Path(package).with_suffix(ext) for ext in catalog.PICTURE_EXTS) if p.is_file()]
 
 
 class Launcher:
@@ -133,6 +139,65 @@ class Launcher:
             url = catalog.resolve_download(fw)      # the release names it differently: ask GitHub
             sha = net.download(url, target, sha256=fw.sha256 or None, size=fw.size, progress=progress)
         library.record(sha, fw, url)
+        try:
+            self.fetch_picture(fw, target)          # a nice-to-have: never fails the download
+        except (net.NetError, OSError):
+            pass
+        return target
+
+    # ------------------------------------------------------------------ pictures
+    def picture_of(self, fw: Firmware) -> Path | None:
+        """The picture saved next to fw's package: the same name, a picture's extension. It may be
+        there without the package (Delete keeps it)."""
+        package = fw.file or (self.cfg.path_of("firmware") / fw.filename if fw.filename else None)
+        if package is None:
+            return None
+        return next((p for p in picture_files(package)), None)
+
+    # ------------------------------------------------------------------ deleting
+    def delete_plan(self, fw: Firmware) -> tuple[list[Path], list[Path], str]:
+        """(files to delete, files kept, a note) for deleting fw: its package and its saved flash
+        (presets, samples); never its picture, and not a flash another version in FW still uses."""
+        if fw.file is None:
+            return [], [], ""
+        delete = [fw.file]
+        keep = picture_files(fw.file)
+        saves = flash_files(self.cfg, fw)
+        sharing = [e for e in self.entries
+                   if e is not fw and e.file is not None and e.flash_name() == fw.flash_name()]
+        note = ""
+        if saves and sharing:
+            keep += saves
+            note = f"Its saved flash stays: {sharing[0].title} ({sharing[0].file.name}) uses it too."
+        else:
+            delete += saves
+        return delete, keep, note
+
+    def delete(self, fw: Firmware) -> list[Path]:
+        """Delete fw's package and its saved flash, as delete_plan lists them."""
+        if self.runner.running():
+            raise PermissionError("The emulator is running: close its window first.")
+        delete, _keep, _note = self.delete_plan(fw)
+        done = []
+        for p in delete:
+            p.unlink()
+            done.append(p)
+        return done
+
+    def fetch_picture(self, fw: Firmware, fw_file: Path | None = None) -> Path | None:
+        """Download fw's picture from its maker's repository next to its package. Worker thread."""
+        fw_file = fw_file or fw.file
+        if self.offline or not fw.image_url or fw_file is None:
+            return None
+        have = next((p for p in picture_files(fw_file)), None)
+        if have:
+            return have
+        ext = Path(urlparse(fw.image_url).path).suffix.lower()
+        target = fw_file.with_suffix(".jpg" if ext == ".jpeg" else ext)
+        net.download(fw.image_url, target)
+        if not net.is_picture(target):
+            target.unlink(missing_ok=True)
+            raise net.NetError("The maker's picture is not an image file.")
         return target
 
     # ------------------------------------------------------------------ updates
@@ -170,13 +235,14 @@ class Launcher:
 
         def move_away(path: Path) -> None:
             old_dir.mkdir(parents=True, exist_ok=True)
-            dest = old_dir / path.name
-            n = 2
-            while dest.exists():
-                dest = old_dir / f"{path.stem} ({n}){path.suffix}"
-                n += 1
-            os.replace(path, dest)
-            moved.append((dest, path))
+            for p in [path] + picture_files(path):      # its picture goes with it
+                dest = old_dir / p.name
+                n = 2
+                while dest.exists():
+                    dest = old_dir / f"{p.stem} ({n}){p.suffix}"
+                    n += 1
+                os.replace(p, dest)
+                moved.append((dest, p))
 
         # an older file with the new package's own name has to make room first
         for o in olds:

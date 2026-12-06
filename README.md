@@ -17,8 +17,9 @@ fm1-emu project's list (MIT).</sub>
   - Find firmwares by searching, by type, or by downloaded, beta or favourite.
   - Sort by name, most installed, trending (installs in the last 7 days), GitHub stars, recently
     updated or recently added, or click a column's heading. The statistics are The Firmware Hub's.
-  - Each firmware shows its maker, licence, links to its repository and release page, and notes
-    from the fm1-emu project (the minimum clock, known problems).
+  - Each firmware shows its maker and licence, links to its repository, its release page, its page on
+    The Firmware Hub (`thefirmwarehub.com/firmware/<id>/`) and its cheat sheet, its picture, and
+    notes from the fm1-emu project (the minimum clock, known problems).
   - Each firmware can have its own settings: CPU clock, MIDI channel, DX7 bank, whether its flash
     is kept, and extra arguments.
   - While a firmware plays, the status bar shows the MIDI inputs the emulator connected.
@@ -29,6 +30,23 @@ fm1-emu project's list (MIT).</sub>
     version. The new file is checked against the list's sha256, and the old one is moved to
     `FW/old/`, not deleted.
   - Each firmware keeps its saved flash across versions.
+- **Pictures**
+  - With a firmware, the launcher also saves its picture next to the package, under the same name
+    (`FW/etch-1.88.fwsc` gets `FW/etch-1.88.png`). It is the one the firmware's card on The Firmware
+    Hub shows, taken from the maker's own repository.
+  - A firmware already in `FW/` gets its picture when it is selected.
+  - PNG and GIF pictures show as they are. JPEG and WebP need [Pillow](https://python-pillow.org/),
+    which is optional (`pip install pillow`). **Picture** always opens the file in the system's
+    viewer.
+- **Delete…** (or the Delete key in the list) deletes a firmware's package and its saved flash
+  (`saves/`).
+  - It asks first and lists every file it deletes and every file it keeps.
+  - The firmware's picture stays in `FW/` and is still shown.
+  - A saved flash that another version in `FW/` still uses is kept.
+  - It cannot be used while the emulator runs.
+- **Refresh** (F5) looks at `FW/` again, for a firmware saved there by hand. The launcher also does
+  it by itself when its window gets the focus back and `FW/` has changed. It does not use the
+  network.
 - **Download shown** downloads every firmware the list currently shows that is not in `FW/` yet, so
   filter first (favourites, a type, a search). The launcher asks first, with the count and size, and
   the download can be stopped.
@@ -52,6 +70,8 @@ fm1-emu project's list (MIT).</sub>
   - Windows and macOS: the installer from [python.org](https://www.python.org/downloads/) includes Tk.
   - Debian / Ubuntu: `sudo apt install python3-tk`
   - Fedora: `sudo dnf install python3-tkinter`
+  - Optional: [Pillow](https://python-pillow.org/) (`pip install pillow`), to show JPEG and WebP
+    pictures too, and to scale every picture smoothly.
 - **fm1-emu for your system**, from its [releases](https://github.com/joakimeriksson/fm1-emu/releases).
   Builds exist for Windows x86-64, macOS arm64, and Linux x86-64 and arm64.
 
@@ -83,7 +103,7 @@ The list marks each firmware's state:
 | ✓ | downloaded |
 | ↑ | an older version in `FW/`: a newer one is listed (**Update to …**, **Update all**) |
 | ↓ | can be downloaded from the maker's release |
-| ↗ | the maker publishes it only on their own page; **Open maker's page** opens it, and you save the file into `FW/` yourself |
+| ↗ | the maker publishes it only on their own page; **Open maker's page** opens it, you save the file into `FW/`, and it shows up after **Refresh** |
 | ⛔ | not for the selected flash chip |
 | ⚠ | the fm1-emu project lists a known problem |
 
@@ -105,7 +125,7 @@ FM-1-EMU-Launcher/
 ├─ fm1launcher/       the code (standard library only)
 ├─ config.json        your settings, written by the Settings page (not in git)
 ├─ emulator/          fm1-emu, downloaded by you (not in git)
-├─ FW/                firmware packages (not in git)
+├─ FW/                firmware packages and their pictures (not in git)
 │  └─ old/            older versions replaced by updates
 ├─ syx/               DX7 banks (not in git)
 ├─ saves/             each firmware's flash (not in git)
@@ -167,6 +187,12 @@ The launcher keeps the Hub's [rules for apps](https://thefirmwarehub.com/kb/#cat
 - A firmware that drops out of the list is no longer offered. A copy already in `FW/` is shown as
   a local file.
 - The installs, 7-day installs and stars columns are the Hub's own statistics, from the same list.
+- Pictures and cheat sheets belong to the makers.
+  - A picture is the image the maker's `fmhub.json` names, as the Hub's list carries it. The
+    launcher downloads it from the maker's own repository, not from the Hub.
+  - It is shown with the maker's name and a link to their repository, and kept only in `FW/`,
+    which is not in git.
+  - A cheat sheet is only linked, never downloaded.
 
 **Older versions** are recognised in two ways:
 - The launcher remembers, in `cache/library.json`, the sha256 of every file it has seen match the

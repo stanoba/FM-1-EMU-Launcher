@@ -86,6 +86,8 @@ class Library:
             "license": fw.license,
             "repo_url": fw.repo_url,
             "page_url": fw.page_url,
+            "cheat_url": fw.cheat_url,
+            "image_url": fw.image_url,
             "source": fw.source,
             "url": url,
             ("downloaded" if url else "seen"): datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -62,6 +62,17 @@ def get_json(url: str, accept: str | None = None, timeout: float = 15):
         raise NetError(f"{url}: not JSON ({e})") from e
 
 
+def is_picture(path: Path) -> bool:
+    """PNG, JPEG, GIF or WebP, by the file's first bytes (not an error page saved as .png)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        return False
+    return (head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8") or head[:4] == b"GIF8"
+            or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"))
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:

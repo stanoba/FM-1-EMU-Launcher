@@ -85,10 +85,16 @@ def _syx_path(cfg: Config, value: str) -> Path:
     return cfg.path_of("syx") / p
 
 
-def flash_file(cfg: Config, fw: Firmware) -> Path:
-    chip = cfg.get("emulation", "flashChip")
+def flash_file(cfg: Config, fw: Firmware, chip: str | None = None) -> Path:
+    """saves/<firmware>.bin (with the newer flash chip: saves/<firmware>.uc25hq80.bin)."""
+    chip = chip or cfg.get("emulation", "flashChip")
     suffix = "" if chip in (None, "", "p25q80") else f".{chip}"
     return cfg.path_of("saves") / f"{fw.flash_name()}{suffix}.bin"
+
+
+def flash_files(cfg: Config, fw: Firmware) -> list[Path]:
+    """fw's saved flash for every flash chip, those that exist."""
+    return [p for p in (flash_file(cfg, fw, chip) for chip in FLASH_CHIPS) if p.is_file()]
 
 
 def midi_channel(cfg: Config, fw: Firmware) -> int | None:

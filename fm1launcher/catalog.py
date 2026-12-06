@@ -25,6 +25,7 @@ HUB_HOME = "https://thefirmwarehub.com"
 HUB_HOST = "thefirmwarehub.com"
 HUB_CATALOG_URL = "https://thefirmwarehub.com/catalog.json"
 HUB_RULES_URL = "https://thefirmwarehub.com/kb/#catalog"
+HUB_FIRMWARE_URL = "https://thefirmwarehub.com/firmware/{}/"     # a firmware's page, by the Hub's id
 HUB_ATTRIBUTION = "Firmware list: The Firmware Hub – thefirmwarehub.com"
 CC_BY_NAME = "CC BY 4.0"
 CC_BY_URL = "https://creativecommons.org/licenses/by/4.0/"
@@ -39,6 +40,9 @@ FM1_DEVICE = "m-vave-fm-1"
 # M-VAVE's own firmware listens on MIDI channel 2 (fm1-live's notes on --midi-ch)
 STOCK_IDS = {"mvave", "mvave-v15"}
 STOCK_MIDI_CHANNEL = 2
+# a firmware's picture: the image its maker names in fmhub.json (the one the Hub's card shows),
+# from the maker's own repository; it belongs to the maker
+PICTURE_EXTS = (".png", ".gif", ".jpg", ".jpeg", ".webp")
 REFRESH_EVERY = timedelta(hours=24)       # the Hub: "at most once a day"
 RETRY_AFTER_FAILURE = timedelta(hours=1)
 
@@ -191,6 +195,9 @@ class Firmware:
     license: str = ""
     repo_url: str = ""          # the maker's repository (named and linked for every firmware)
     page_url: str = ""          # the maker's release page or site
+    cheat_url: str = ""         # the maker's cheat sheet
+    hub_url: str = ""           # the firmware's page on The Firmware Hub
+    image_url: str = ""         # the maker's picture, in the maker's repository
     beta: bool = False
     chip: str = ""              # "new", "old" or "any" (the Hub's flash-chip check)
     sha256: str = ""
@@ -305,6 +312,23 @@ def _repo_url(h: dict) -> str:
     return h.get("site") or ""
 
 
+def maker_picture_url(repo: str | None, path) -> str:
+    """The picture fmhub.json names, in the maker's GitHub repository (its default branch)."""
+    if not repo or repo.startswith("http") or repo.count("/") != 1 or not isinstance(path, str):
+        return ""
+    while path.startswith("./"):
+        path = path[2:]
+    if not path or "://" in path or path.startswith("/") or ".." in path.split("/"):
+        return ""
+    if posixpath.splitext(path)[1].lower() not in PICTURE_EXTS:
+        return ""
+    return f"https://raw.githubusercontent.com/{repo}/HEAD/{quote(path)}"
+
+
+def _web_link(url) -> str:
+    return url if isinstance(url, str) and url.startswith(("https://", "http://")) else ""
+
+
 def _hub_entry(h: dict) -> Firmware | None:
     if FM1_DEVICE not in (h.get("devices") or [FM1_DEVICE]):
         return None
@@ -327,6 +351,7 @@ def _hub_entry(h: dict) -> Firmware | None:
         size = int(h["size"]) if h.get("size") is not None else None
     except (TypeError, ValueError):
         size = None
+    data = (h.get("fmhub") or {}).get("data") or {}
     return Firmware(
         id=str(h["id"]),
         name=h.get("name") or h["id"],
@@ -337,6 +362,9 @@ def _hub_entry(h: dict) -> Firmware | None:
         license=h.get("lic") or "",
         repo_url=repo_url,
         page_url=release or h.get("site") or repo_url,
+        hub_url=HUB_FIRMWARE_URL.format(quote(str(h["id"]), safe="")),
+        cheat_url=_web_link(h.get("cheat") or data.get("cheat")),
+        image_url=maker_picture_url(h.get("repo"), data.get("image")),
         beta=bool(h.get("beta")),
         chip=h.get("chip") or "",
         sha256=(h.get("sha256") or "").lower(),
@@ -486,6 +514,8 @@ def attach_local(entries: list[Firmware], files: dict, origins: dict, have_lists
             license=origin.get("license") or "",
             repo_url=origin.get("repo_url") or "",
             page_url=origin.get("page_url") or "",
+            cheat_url=origin.get("cheat_url") or "",
+            image_url=origin.get("image_url") or "",
             sha256=sha,
             size=info.get("size"),
             filename=name,
@@ -497,6 +527,9 @@ def attach_local(entries: list[Firmware], files: dict, origins: dict, have_lists
         named = by_name.get(name.lower())
         guesses = [] if (origin or same or named) else (by_base.get(package_base(name)) or [])
         guess = guesses[0] if len(guesses) == 1 else None
+        listed = same or known or guess
+        if listed is not None and listed.source == "hub":
+            le.hub_url = listed.hub_url             # a version of a firmware the Hub still lists
         if same:
             le.notes.append(f"The same file as {same.title} ({same.filename}).")
         elif known or guess:
